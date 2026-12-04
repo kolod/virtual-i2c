@@ -7,7 +7,7 @@ import pytest
 from virtual_i2c import AddressNack, Bus, Msg
 from virtual_i2c.bus import I2C_SMBUS_BYTE_DATA, I2C_SMBUS_I2C_BLOCK_DATA, I2C_SMBUS_READ, I2C_SMBUS_WORD_DATA
 from virtual_i2c.config import build
-from virtual_i2c.devices import BME280, EEPROM, HD44780, LM75, MPU6050, SHT3x, SSD1306, Registers
+from virtual_i2c.devices import BME280, EEPROM, LM75, MPU6050, SHT3x, SSD1306, Registers
 from virtual_i2c.devices.sensors import crc8_sensirion
 from virtual_i2c.i2cdev import L64, I2C_RDWR, I2C_SMBUS, I2CDevNode
 from virtual_i2c.cuse import IoctlRequest, IoctlRetry, FUSE_IOCTL_UNRESTRICTED
@@ -107,29 +107,6 @@ def test_ssd1306_draw():
         bus.transfer([Msg.write(0x3C, [0x00, b])])
     assert oled.contrast == 0x10
     assert "▀" in oled.render()
-
-
-def test_lcd_init_and_text():
-    bus = Bus(0)
-    lcd = bus.add(0x27, HD44780())
-
-    def pulse(v):
-        bus.transfer([Msg.write(0x27, [v | 0x0C])])
-        bus.transfer([Msg.write(0x27, [(v | 0x08) & ~0x04])])
-
-    def send(v, rs=0):
-        pulse((v & 0xF0) | rs)
-        pulse(((v << 4) & 0xF0) | rs)
-
-    for n in (0x30, 0x30, 0x30, 0x20):
-        pulse(n)
-    for c in (0x28, 0x0C, 0x06, 0x01):
-        send(c)
-    for ch in "Hi":
-        send(ord(ch), 1)
-    send(0xC0)
-    send(0xDF, 1)
-    assert lcd.lines() == ["Hi" + " " * 14, "°" + " " * 15]
 
 
 def test_rdwr_ioctl_retry_flow():

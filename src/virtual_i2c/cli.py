@@ -187,7 +187,8 @@ def main(argv: list[str] | None = None) -> None:
 
     sh = sub.add_parser("show", parents=[common], help="draw a display in the terminal")
     dev_args(sh)
-    sh.add_argument("--style", choices=["blocks", "braille"], default="blocks")
+    sh.add_argument("--style", choices=["blocks", "braille", "cgram"], default="blocks",
+                    help="OLED: blocks/braille; LCD: cgram shows custom characters")
     sh.add_argument("--watch", type=float, metavar="SEC", help="refresh every SEC seconds")
     sh.set_defaults(func=cmd_show)
 

@@ -8,8 +8,9 @@ import sys
 from pathlib import Path
 
 from ..device import I2CDevice
-from .displays import HD44780, SSD1306
+from .displays import SSD1306
 from .generic import EEPROM, PCF8574, Registers
+from .hd44780 import HD44780
 from .sensors import BH1750, BME280, LM75, MPU6050, SHT3x
 
 BUILTIN: dict[str, type[I2CDevice]] = {
@@ -24,6 +25,7 @@ BUILTIN: dict[str, type[I2CDevice]] = {
     "sh1106": SSD1306,
     "hd44780": HD44780,
     "lcd1602": HD44780,
+    "lcd2004": HD44780,
     "eeprom": EEPROM,
     "24cxx": EEPROM,
     "registers": Registers,
@@ -34,6 +36,7 @@ BUILTIN: dict[str, type[I2CDevice]] = {
 ALIAS_DEFAULTS: dict[str, dict] = {
     "bmp280": {"chip_id": 0x58},
     "sh1106": {"controller": "sh1106"},
+    "lcd2004": {"cols": 20, "rows": 4},
 }
 
 

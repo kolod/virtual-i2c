@@ -93,10 +93,32 @@ The same specs work at runtime:
 | `bh1750` | 0x23 | opcodes, H/H2/L modes, MTreg |
 | `mpu6050` | 0x68 | WHO_AM_I, sleep/reset, accel/gyro full-scale ranges, temperature |
 | `ssd1306` / `sh1106` | 0x3c | control-byte protocol, command arguments split across transactions (Adafruit style), horizontal/vertical/page addressing, remap, invert, on/off, 128x64 or 128x32 |
-| `hd44780` / `lcd1602` | 0x27 | PCF8574 backpack (P0=RS P1=RW P2=E P3=BL P4-7=D4-7) with the HD44780 emulated nibble by nibble: 8→4-bit init, DDRAM/CGRAM, shift, entry modes, 16x2 or 20x4 |
+| `hd44780` / `lcd1602` / `lcd2004` | 0x27 | HD44780 character LCD on a PCF8574 backpack, emulated nibble by nibble: 8→4-bit init, DDRAM/CGRAM, display shift, entry modes, busy-flag reads. Any size up to 80 characters, A00/A02 charmaps, configurable wiring ([details](#hd44780-lcd)) |
 | `eeprom` / `24cxx` | 0x50 | 1- or 2-byte addressing, page-write wrap, write-protect, optional backing `file` |
 | `pcf8574` | 0x20 | quasi-bidirectional port. The external pin levels come from `inputs` |
 | `registers` | — | generic register-map slave defined only in config |
+
+### HD44780 LCD
+
+```toml
+[[bus.device]]
+type = "hd44780"
+address = 0x27
+cols = 20                     # 1-40
+rows = 4                      # 1-4, cols * rows <= 80
+row_offsets = [0x00, 0x40, 0x14, 0x54]  # optional; default [0x00, 0x40, cols, 0x40+cols]
+charmap = "A02"               # A00 = Japanese ROM (default, most modules), A02 = European, ASCII
+charmap_overrides = { 0x7E = "≈" }      # replace single glyphs
+custom_chars = { 0 = "♥", 1 = "☺" }     # text shown for CGRAM chars 0-7 (default ▒)
+pins = { rs = 0, rw = 1, e = 2, bl = 3, d4 = 4, d5 = 5, d6 = 6, d7 = 7 }  # PCF8574 bits
+backlight_active_low = false
+```
+
+The charmap only controls how DDRAM codes are shown in `show`, `get` and
+`lines()`. Your program still writes the raw bytes a real display expects:
+`0xDF` is `°` in A00, and `0xB0` is `°` in A02. `virtual-i2c show 30 0x27 --style cgram`
+draws the 8 custom characters as 5x8 pixel art. `virtual-i2c types -v` lists
+every option.
 
 ### A custom slave without code
 

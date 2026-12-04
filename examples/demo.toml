@@ -43,10 +43,11 @@ width = 128
 height = 64
 
 [[bus.device]]
-type = "lcd1602"
+type = "hd44780"            # LCD on a PCF8574 backpack
 address = 0x27
 cols = 16
 rows = 2
+charmap = "A00"             # A00 (Japanese, most modules), A02 (European), ASCII
 
 # ---------------------------------------------------------------- bus 31
 [[bus]]
@@ -64,6 +65,16 @@ type = "registers"          # custom slave without code
 address = 0x20
 registers = { 0x00 = 0xA5, 0x10 = [1, 2, 3, 4] }
 read_only = [0x00]
+
+[[bus.device]]
+type = "lcd2004"            # = hd44780 with cols = 20, rows = 4
+address = 0x27
+charmap = "A02"
+charmap_overrides = { 0x7E = "≈" }
+custom_chars = { 0 = "♥", 1 = "☺" }    # how CGRAM characters appear in text
+# row_offsets = [0x00, 0x40, 0x14, 0x54]   # default for 20x4
+# pins = { rs = 0, rw = 1, e = 2, bl = 3, d4 = 4, d5 = 5, d6 = 6, d7 = 7 }
+# backlight_active_low = false
 
 [[bus.device]]
 type = "pcf8574"
