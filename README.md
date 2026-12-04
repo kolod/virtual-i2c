@@ -128,7 +128,24 @@ sudo .venv/bin/virtual-i2c run examples/demo.toml --script examples/scenario.py
 
 `examples/scenario.py` is a closed-loop thermostat model. The SHT3x
 temperature comes from a thermal model, a PCF8574 output pin is the heater,
-and a timeline opens a window after 30 s.
+and a timeline opens a window after 30 s. `examples/thermostat.py` is the
+matching "software under test": plain smbus2 code with no emulator-specific
+parts. Run both together:
+
+```bash
+sudo .venv/bin/virtual-i2c run examples/thermostat.toml   # SHT3x + PCF8574 on /dev/i2c-1, loads scenario.py
+uv run python examples/thermostat.py                       # reads the sensor, switches the heater
+```
+
+```
+   0.0s   18.97 °C   46.2 %RH  heater ON
+  12.0s   20.50 °C   45.1 %RH  heater off  <- switched
+  28.6s   19.97 °C   43.6 %RH  heater ON   <- switched   (window opened at 30 s: cooling faster)
+```
+
+`tests/test_examples.py` runs the same `Thermostat` class in-process against
+the emulated bus, with no root or `/dev` node, and asserts the control
+behaviour by setting the room temperature directly.
 
 Callbacks run inside the bus thread while the bus is locked. Keep them fast,
 and use a lock if other threads change the state they read. An exception in a

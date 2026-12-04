@@ -89,6 +89,7 @@ def timeline() -> None:
 
 # -- entry points called by virtual-i2c ------------------------------------------
 def setup(app: VirtualI2C) -> None:
+    _stop.clear()
     sht = app.find("SHT3x")
     sht.temperature = sht_temperature   # any callable works
     sht.humidity = sht_humidity

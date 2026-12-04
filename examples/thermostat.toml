@@ -1,0 +1,26 @@
+# Emulated room for examples/thermostat.py (software-in-the-loop test).
+#
+#   sudo .venv/bin/virtual-i2c run examples/thermostat.toml
+#   uv run python examples/thermostat.py
+#
+# scenario.py drives the SHT3x temperature from a thermal model through a
+# callback, switches the heater when the thermostat writes PCF8574 pin P0, and
+# opens a window after 30 s.
+#
+# Bus 1 is the Raspberry Pi's usual bus, so the thermostat runs unchanged on
+# real hardware. This only works while /dev/i2c-1 does not already exist
+# (i2c_arm disabled); otherwise pick another number, and pass --sensor-bus
+# and --io-bus to thermostat.py.
+
+scripts = ["scenario.py"]
+
+[[bus]]
+number = 1
+
+[[bus.device]]
+type = "sht3x"
+address = 0x44
+
+[[bus.device]]
+type = "pcf8574"           # P0 = heater relay (active low)
+address = 0x21
