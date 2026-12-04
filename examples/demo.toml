@@ -1,0 +1,80 @@
+# Run:  sudo .venv/bin/virtual-i2c run examples/demo.toml
+# Then: uv run python examples/client_demo.py   (or i2cdetect -y 30)
+
+# socket = "/run/virtual-i2c.sock"   # control socket (default)
+mode  = "0660"                        # permissions of /dev/i2c-N
+group = "i2c"                         # group of /dev/i2c-N (sudo caller becomes owner)
+
+# ---------------------------------------------------------------- bus 30
+[[bus]]
+number = 30
+
+[[bus.device]]
+type = "lm75"
+address = 0x48
+temperature = { type = "sine", min = 20.0, max = 30.0, period = 60 }
+
+[[bus.device]]
+type = "bme280"
+address = 0x76
+temperature = 23.4
+pressure = { type = "noise", center = 1008.0, amplitude = 0.5 }
+humidity = { type = "walk", start = 40, step = 0.5, min = 30, max = 60 }
+
+[[bus.device]]
+type = "sht3x"
+address = 0x44
+temperature = 21.0
+humidity = 55.0
+
+[[bus.device]]
+type = "bh1750"
+lux = { type = "square", min = 50, max = 800, period = 10 }
+
+[[bus.device]]
+type = "mpu6050"
+accel_z = 1.0
+gyro_z = { type = "sine", min = -90, max = 90, period = 5 }
+
+[[bus.device]]
+type = "ssd1306"
+address = 0x3c
+width = 128
+height = 64
+
+[[bus.device]]
+type = "lcd1602"
+address = 0x27
+cols = 16
+rows = 2
+
+# ---------------------------------------------------------------- bus 31
+[[bus]]
+number = 31
+
+[[bus.device]]
+type = "eeprom"
+address = 0x50
+size = 4096                 # 24C32: 2-byte addressing
+page_size = 32
+# file = "eeprom.bin"       # persist content
+
+[[bus.device]]
+type = "registers"          # custom slave without code
+address = 0x20
+registers = { 0x00 = 0xA5, 0x10 = [1, 2, 3, 4] }
+read_only = [0x00]
+
+[[bus.device]]
+type = "pcf8574"
+address = 0x21
+inputs = 0xF0
+
+[[bus.device]]
+type = "custom_device.py:Counter"   # custom slave in Python (path relative to this file)
+address = 0x30
+step = 2
+
+[[bus.device]]
+type = "custom_device.py:Echo"
+address = 0x31
