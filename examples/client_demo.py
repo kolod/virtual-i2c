@@ -1,9 +1,10 @@
 """Talk to the emulators from demo.toml exactly like real hardware (smbus2).
 
-    uv run python examples/client_demo.py
+    uv run python examples/client_demo.py [SENSOR_BUS [AUX_BUS]]   (default 30 31)
 """
 
 import struct
+import sys
 import time
 
 from smbus2 import SMBus, i2c_msg
@@ -100,8 +101,10 @@ def bme280_read(bus: SMBus, addr: int = 0x76) -> tuple[float, float, float]:
 
 
 def main() -> None:
-    with SMBus(30) as bus:
-        print("devices on i2c-30:", " ".join(
+    main_bus = int(sys.argv[1]) if len(sys.argv) > 1 else 30
+    aux_bus = int(sys.argv[2]) if len(sys.argv) > 2 else 31
+    with SMBus(main_bus) as bus:
+        print(f"devices on i2c-{main_bus}:", " ".join(
             f"0x{a:02x}" for a in range(0x03, 0x78) if _probe(bus, a)))
 
         raw = bus.read_word_data(0x48, 0x00)
@@ -132,9 +135,9 @@ def main() -> None:
 
         ssd1306_demo(bus)
         lcd_demo(bus)
-        print("drew on SSD1306 @0x3c and LCD @0x27 — try: virtual-i2c show 30 0x3c ; virtual-i2c show 30 0x27")
+        print(f"drew on SSD1306 @0x3c and LCD @0x27 — try: virtual-i2c show {main_bus} 0x3c")
 
-    with SMBus(31) as bus:
+    with SMBus(aux_bus) as bus:
         w = i2c_msg.write(0x50, [0x01, 0x00] + list(b"hello eeprom"))
         bus.i2c_rdwr(w)
         time.sleep(0.005)
