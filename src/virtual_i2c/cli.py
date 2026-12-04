@@ -1,4 +1,4 @@
-"""Command line interface: ``virtual-i2c run|types|list|get|set|show|snapshot``."""
+"""Command line interface: ``virtual-i2c run|types|list|get|set|show|snapshot|monitor``."""
 
 from __future__ import annotations
 
@@ -7,11 +7,11 @@ import base64
 import json
 import logging
 import os
-import socket
 import sys
 import time
 from typing import Any
 
+from .client import Client, ClientError
 from .server import default_socket_path
 
 
@@ -20,35 +20,11 @@ def _int(s: str) -> int:
 
 
 # -- control client ----------------------------------------------------------
-def _candidates(explicit: str | None) -> list[str]:
-    if explicit:
-        return [explicit]
-    out = [default_socket_path(), "/run/virtual-i2c.sock"]
-    return list(dict.fromkeys(out))
-
-
 def request(req: dict[str, Any], sock_path: str | None = None) -> Any:
-    last: Exception | None = None
-    for path in _candidates(sock_path):
-        try:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-                s.connect(path)
-                s.sendall(json.dumps(req).encode() + b"\n")
-                data = b""
-                while not data.endswith(b"\n"):
-                    chunk = s.recv(65536)
-                    if not chunk:
-                        break
-                    data += chunk
-            reply = json.loads(data)
-            if not reply["ok"]:
-                raise SystemExit(f"error: {reply['error']}")
-            return reply["result"]
-        except (FileNotFoundError, ConnectionRefusedError) as e:
-            last = e
-        except PermissionError as e:
-            raise SystemExit(f"error: {path}: permission denied ({e})") from None
-    raise SystemExit(f"error: no running virtual-i2c server found ({last})")
+    try:
+        return Client(sock_path).request(req)
+    except ClientError as e:
+        raise SystemExit(f"error: {e}") from None
 
 
 def _fmt(v: Any) -> str:
@@ -75,6 +51,8 @@ def cmd_run(a: argparse.Namespace) -> None:
 
     try:
         app, cfg = load(a.config)
+        for script in a.script or []:
+            app.load_script(script)
     except (ConfigError, OSError, ValueError) as e:
         raise SystemExit(f"config error: {e}") from None
     sock = None if a.no_socket else (a.socket or cfg.get("socket") or default_socket_path())
@@ -150,6 +128,19 @@ def cmd_snapshot(a: argparse.Namespace) -> None:
     print(f"wrote {os.path.abspath(a.file)}")
 
 
+def cmd_monitor(a: argparse.Namespace) -> None:
+    try:
+        for ev in Client(a.socket).monitor(a.bus, a.address):
+            ops = " | ".join(f"{k} [{' '.join(d[i:i + 2] for i in range(0, len(d), 2)) or '-'}]" for k, d in ev["ops"])
+            stamp = time.strftime("%H:%M:%S", time.localtime(ev["time"])) + f".{int(ev['time'] * 1000) % 1000:03d}"
+            err = f"  ERROR {ev['error']}" if ev["error"] else ""
+            print(f"{stamp} i2c-{ev['bus']} 0x{ev['address']:02x} {ev['device'] or '-':<22} {ops}{err}", flush=True)
+    except ClientError as e:
+        raise SystemExit(f"error: {e}") from None
+    except KeyboardInterrupt:
+        pass
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="virtual-i2c", description="Virtual I2C buses with Python device emulators")
     p.add_argument("-v", "--verbose", action="store_true", help="debug output / more detail")
@@ -162,6 +153,8 @@ def main(argv: list[str] | None = None) -> None:
     r = sub.add_parser("run", parents=[common], help="create the buses from a TOML config and serve them (needs root)")
     r.add_argument("config")
     r.add_argument("--no-socket", action="store_true", help="do not open the control socket")
+    r.add_argument("--script", action="append", metavar="FILE.py",
+                   help="scenario script with setup(app) [and teardown(app)]; repeatable")
     r.set_defaults(func=cmd_run)
 
     t = sub.add_parser("types", parents=[common], help="list built-in device types (-v: with parameters)")
@@ -182,7 +175,7 @@ def main(argv: list[str] | None = None) -> None:
     s = sub.add_parser("set", parents=[common], help="change a parameter, e.g. 'set 30 0x48 temperature 31.5'")
     dev_args(s)
     s.add_argument("param")
-    s.add_argument("value", help='number, or JSON signal like \'{"type":"sine","min":20,"max":30,"period":60}\'')
+    s.add_argument("value", help='number, or JSON spec like \'{"type":"sequence","values":[20,30],"interval":2}\'')
     s.set_defaults(func=cmd_set)
 
     sh = sub.add_parser("show", parents=[common], help="draw a display in the terminal")
@@ -197,6 +190,11 @@ def main(argv: list[str] | None = None) -> None:
     sn.add_argument("file")
     sn.add_argument("--scale", type=int, default=4)
     sn.set_defaults(func=cmd_snapshot)
+
+    mo = sub.add_parser("monitor", parents=[common], help="print bus traffic live")
+    mo.add_argument("bus", type=int, nargs="?")
+    mo.add_argument("address", type=_int, nargs="?")
+    mo.set_defaults(func=cmd_monitor)
 
     a = p.parse_args(argv)
     logging.basicConfig(

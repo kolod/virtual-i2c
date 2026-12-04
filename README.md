@@ -69,11 +69,13 @@ to list every option.
 
 ### Values that change over time
 
-You can give any sensor quantity as a number, or as a signal:
+You can give any sensor quantity as a number, a signal or a Python callback:
 
 | spec | meaning |
 |---|---|
 | `22.5` | constant |
+| `{type="callback", function="model.py:temp", ...kwargs}` | your Python function, called on every sample ([details](#real-time-values-with-callbacks)) |
+| `{type="sequence", values=[20, 25, 30], interval=0, repeat=true}` | next value on every read (`interval=0`) or every `interval` seconds |
 | `{type="sine", min, max, period, phase}` | smooth oscillation |
 | `{type="ramp", min, max, period}` | sawtooth |
 | `{type="square", min, max, period}` | toggling |
@@ -82,6 +84,75 @@ You can give any sensor quantity as a number, or as a signal:
 
 The same specs work at runtime:
 `virtual-i2c set 30 0x76 pressure '{"type":"noise","center":990,"amplitude":1}'`
+
+## Real-time values with callbacks
+
+For testing software, a sensor value can come from a **Python callback**. The
+emulator calls it every time the emulated chip samples: each SHT3x
+measurement command, each BME280 forced conversion, each LM75 or MPU-6050 read,
+and so on. Every read can therefore return a different, test-controlled value.
+
+```python
+def temperature(device):             # the device argument is optional
+    return model.room_temp()         # return None to keep the previous value
+
+sht = app.find("SHT3x")              # or app.device(1, 0x44)
+sht.temperature = temperature        # any callable: function, lambda, bound method
+sht.humidity = lambda: 40 + random.random()
+```
+
+The same from config, with the path relative to the config file and extra
+keys passed as keyword arguments:
+
+```toml
+temperature = { type = "callback", function = "model.py:temperature", offset = 1.5 }
+```
+
+**React to what the software under test does.** Transaction listeners see
+every write and read:
+
+```python
+@sht.on_transaction                  # per device; app.bus(1).on_transaction for a whole bus
+def seen(txn):                       # Transaction: bus, address, device, ops, error
+    if txn.written[:2] == b"\x30\xa2":
+        print("software soft-reset the sensor")
+```
+
+**Scenario scripts** put this together. A script defines `setup(app)` (and
+optionally `teardown(app)`). It is loaded with `--script` or with
+`scripts = ["scenario.py"]` in the config:
+
+```bash
+sudo .venv/bin/virtual-i2c run examples/demo.toml --script examples/scenario.py
+```
+
+`examples/scenario.py` is a closed-loop thermostat model. The SHT3x
+temperature comes from a thermal model, a PCF8574 output pin is the heater,
+and a timeline opens a window after 30 s.
+
+Callbacks run inside the bus thread while the bus is locked. Keep them fast,
+and use a lock if other threads change the state they read. An exception in a
+callback is logged, and the client gets `EIO`, so test failures stay visible.
+
+**From a separate test process (no root).** `virtual_i2c.client.Client`
+changes values and watches traffic through the control socket while your
+software runs:
+
+```python
+from virtual_i2c.client import Client
+
+emu = Client()
+emu.set(1, 0x44, "temperature", 35.0)                         # takes effect on the next read
+emu.set(1, 0x44, "temperature", {"type": "sequence", "values": [20, 30, 40]})
+emu.set(1, 0x44, "enabled", False)                            # sensor "unplugged": NACKs
+emu.value(1, 0x44, "temperature")                             # last value the software read
+for txn in emu.monitor(bus=1, address=0x44):                  # live traffic
+    print(txn["ops"])
+```
+
+`set` replaces the current value source, including a callback. Code that runs
+inside the server (a script, or your own process using `VirtualI2C`) can set
+callables; over the socket you can set numbers and JSON specs.
 
 ## Built-in devices
 
@@ -191,19 +262,30 @@ oled = app.add(30, 0x3c, SSD1306(height=32))
 app.serve_forever(control_socket="/run/virtual-i2c.sock")
 ```
 
+`VirtualI2C` is also a context manager that serves in the background, which
+suits pytest fixtures (the test process needs root, or the udev rule below):
+
+```python
+app = VirtualI2C()
+sht = app.add(1, 0x44, SHT3x(temperature=lambda: model.temp))
+with app:                   # /dev/i2c-1 exists inside the block
+    run_software_under_test()
+```
+
 For tests that need no kernel, call `Bus` directly:
 `bus.transfer([Msg.write(0x48, [0]), Msg.read(0x48, 2)])` or `bus.smbus(...)`.
 
 ## CLI
 
 ```
-virtual-i2c run CONFIG [-v] [--no-socket]  serve buses (root)
+virtual-i2c run CONFIG [-v] [--no-socket] [--script FILE.py ...]   serve buses (root)
 virtual-i2c types [-v]                     built-in types and their options
 virtual-i2c list [-v]                      devices on the running server
 virtual-i2c get BUS ADDR [PARAM]           parameters + internal state
 virtual-i2c set BUS ADDR PARAM VALUE       change a parameter (or "enabled false" to unplug a device)
 virtual-i2c show BUS ADDR [--style braille] [--watch 0.5]
 virtual-i2c snapshot BUS ADDR out.png [--scale 4]
+virtual-i2c monitor [BUS [ADDR]]           print bus traffic live
 ```
 
 The control socket speaks newline-delimited JSON, so other tools can drive it

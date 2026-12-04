@@ -13,19 +13,22 @@ address, or :class:`~virtual_i2c.bus.DataNack` from ``i2c_write``.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from .signals import Signal, make_signal
+from .signals import Constant, Signal, make_signal
 
 if TYPE_CHECKING:
-    from .bus import Bus
+    from .bus import Bus, Transaction
 
 
 class Param:
     """Runtime-adjustable device attribute (settable from config and CLI).
 
-    ``signal=True`` (default): the value may be a number or a signal spec
-    (sine, noise, ...) and reading the attribute returns the current float.
+    ``signal=True`` (default): the value may be a number, a signal spec
+    (sine, noise, ...) or a callable, and reading the attribute returns the
+    current value. A callable receives the device if it takes a positional
+    argument; returning ``None`` keeps the previous value.
     ``signal=False``: a plain value, converted with ``type``.
     """
 
@@ -42,9 +45,14 @@ class Param:
         if obj is None:
             return self
         raw = obj.__dict__.get("_params", {}).get(self.name, self.default)
-        if self.signal:
-            return make_signal(raw).value() if not isinstance(raw, Signal) else raw.value()
-        return raw
+        if not self.signal:
+            return raw
+        last = obj.__dict__.setdefault("_last", {})
+        value = (raw if isinstance(raw, Signal) else make_signal(raw)).value(obj)
+        if value is None:
+            value = last.get(self.name, self.default)
+        last[self.name] = value
+        return value
 
     def __set__(self, obj: Any, value: Any) -> None:
         if self.signal:
@@ -62,6 +70,14 @@ class Param:
         raw = obj.__dict__.get("_params", {}).get(self.name, self.default)
         return raw.spec() if isinstance(raw, Signal) else raw
 
+    def is_dynamic(self, obj: Any) -> bool:
+        raw = obj.__dict__.get("_params", {}).get(self.name, self.default)
+        return self.signal and isinstance(raw, Signal) and not isinstance(raw, Constant)
+
+    def last(self, obj: Any) -> Any:
+        """Last value the device sampled (without evaluating the source again)."""
+        return obj.__dict__.get("_last", {}).get(self.name)
+
 
 class I2CDevice:
     """Base class: override the ``i2c_*`` hooks."""
@@ -76,6 +92,7 @@ class I2CDevice:
         self.address: int | None = None
         self.name: str = options.pop("name", None) or type(self).__name__
         self.enabled = bool(options.pop("enabled", True))
+        self.listeners: list[Callable[[Transaction], Any]] = []
         params = self.params()
         for key, value in options.items():
             if key not in params:
@@ -107,6 +124,16 @@ class I2CDevice:
     def close(self) -> None:
         """Called on shutdown (persist state, etc.)."""
 
+    # -- events ------------------------------------------------------------
+    def on_transaction(self, fn: Callable[[Transaction], Any]) -> Callable[[Transaction], Any]:
+        """Call ``fn(transaction)`` after every transaction addressed to this
+        device. Returns ``fn``, so it also works as a decorator."""
+        self.listeners.append(fn)
+        return fn
+
+    def remove_listener(self, fn: Callable[[Transaction], Any]) -> None:
+        self.listeners.remove(fn)
+
     # -- introspection / control ------------------------------------------
     @classmethod
     def params(cls) -> dict[str, Param]:
@@ -118,12 +145,15 @@ class I2CDevice:
         return out
 
     def get_params(self) -> dict[str, Any]:
-        """Current value (and spec, if it is a signal) of every parameter."""
+        """Every parameter's value. For dynamic sources (callbacks, sequences,
+        signals) this is the last sampled value plus the spec: listing does not
+        call your callback or advance a sequence."""
         out: dict[str, Any] = {}
         for name, p in self.params().items():
-            value = getattr(self, name)
-            spec = p.spec(self)
-            out[name] = value if spec == value or not p.signal else {"value": value, "spec": spec}
+            if p.is_dynamic(self):
+                out[name] = {"value": p.last(self), "spec": p.spec(self)}
+            else:
+                out[name] = getattr(self, name)
         return out
 
     def status(self) -> dict[str, Any]:

@@ -21,12 +21,20 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from .devices import ALIAS_DEFAULTS, resolve
+from .devices import ALIAS_DEFAULTS, load_object, resolve
 from .server import VirtualI2C
 
 
 class ConfigError(Exception):
     pass
+
+
+def _resolve_callbacks(value: Any, base_dir: Path | None) -> Any:
+    """Turn ``{type="callback", function="file.py:fn"}`` into a real function,
+    looking files up relative to the config file."""
+    if isinstance(value, dict) and value.get("type") == "callback" and isinstance(value.get("function"), str):
+        return {**value, "function": load_object(value["function"], base_dir)}
+    return value
 
 
 def build(cfg: dict[str, Any], base_dir: Path | None = None) -> VirtualI2C:
@@ -52,12 +60,21 @@ def build(cfg: dict[str, Any], base_dir: Path | None = None) -> VirtualI2C:
             address = opts.pop("address", cls.default_address)
             if address is None:
                 raise ConfigError(f"bus {number}: {type_name} needs an 'address'")
+            try:
+                opts = {k: _resolve_callbacks(v, base_dir) for k, v in opts.items()}
+            except Exception as e:
+                raise ConfigError(f"bus {number} {type_name}: {e}") from e
             options = {**ALIAS_DEFAULTS.get(type_name.lower(), {}), **opts}
             options.setdefault("name", f"{type_name}@{number}:0x{int(address):02x}")
             try:
                 bus.add(int(address), cls(**options))
             except (TypeError, ValueError) as e:
                 raise ConfigError(f"bus {number} 0x{int(address):02x}: {e}") from e
+    for script in cfg.get("scripts", []):
+        try:
+            app.load_script(script, base_dir)
+        except Exception as e:
+            raise ConfigError(f"script {script}: {e}") from e
     return app
 
 

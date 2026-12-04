@@ -6,6 +6,8 @@ import importlib
 import importlib.util
 import sys
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 from ..device import I2CDevice
 from .displays import SSD1306
@@ -40,6 +42,42 @@ ALIAS_DEFAULTS: dict[str, dict] = {
 }
 
 
+def load_module(target: str, base_dir: Path | None = None) -> ModuleType:
+    """Import ``package.module`` or a ``path/to/file.py`` (relative to ``base_dir``)."""
+    if not target.endswith(".py"):
+        return importlib.import_module(target)
+    path = Path(target)
+    if not path.is_absolute() and base_dir is not None:
+        path = base_dir / path
+    path = path.resolve()
+    mod_name = f"virtual_i2c_plugin_{path.stem}_{abs(hash(str(path)))}"
+    module = sys.modules.get(mod_name)
+    if module is None:
+        spec = importlib.util.spec_from_file_location(mod_name, path)
+        if spec is None or spec.loader is None:
+            raise ValueError(f"cannot load plugin file {path}")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[mod_name] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            del sys.modules[mod_name]
+            raise
+    return module
+
+
+def load_object(ref: str, base_dir: Path | None = None) -> Any:
+    """Resolve ``module:name`` or ``file.py:name``."""
+    if ":" not in ref:
+        raise ValueError(f"expected 'module:name' or 'file.py:name', got {ref!r}")
+    target, name = ref.rsplit(":", 1)
+    module = load_module(target, base_dir)
+    try:
+        return getattr(module, name)
+    except AttributeError:
+        raise ValueError(f"{target} has no attribute {name!r}") from None
+
+
 def resolve(type_name: str, base_dir: Path | None = None) -> type[I2CDevice]:
     """Find a device class.
 
@@ -51,27 +89,11 @@ def resolve(type_name: str, base_dir: Path | None = None) -> type[I2CDevice]:
         return BUILTIN[key]
     if ":" not in type_name:
         raise ValueError(f"unknown device type {type_name!r}; built-ins: {', '.join(sorted(BUILTIN))}")
-    target, cls_name = type_name.rsplit(":", 1)
-    if target.endswith(".py"):
-        path = Path(target)
-        if not path.is_absolute() and base_dir is not None:
-            path = base_dir / path
-        mod_name = f"virtual_i2c_plugin_{path.stem}_{abs(hash(str(path.resolve())))}"
-        module = sys.modules.get(mod_name)
-        if module is None:
-            spec = importlib.util.spec_from_file_location(mod_name, path)
-            if spec is None or spec.loader is None:
-                raise ValueError(f"cannot load plugin file {path}")
-            module = importlib.util.module_from_spec(spec)
-            sys.modules[mod_name] = module
-            spec.loader.exec_module(module)
-    else:
-        module = importlib.import_module(target)
-    cls = getattr(module, cls_name)
+    cls = load_object(type_name, base_dir)
     if not (isinstance(cls, type) and issubclass(cls, I2CDevice)):
         raise TypeError(f"{type_name} is not an I2CDevice subclass")
     return cls
 
 
-__all__ = ["BUILTIN", "ALIAS_DEFAULTS", "resolve", "LM75", "BME280", "SHT3x", "BH1750", "MPU6050",
+__all__ = ["BUILTIN", "ALIAS_DEFAULTS", "resolve", "load_module", "load_object", "LM75", "BME280", "SHT3x", "BH1750", "MPU6050",
            "SSD1306", "HD44780", "EEPROM", "Registers", "PCF8574"]
